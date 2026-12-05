@@ -32,8 +32,10 @@ import struct
 import sys
 import zlib
 
-# Pinned identity of art.png v1 (written by poster-v1.py, 5 Dec 2026).
-# Recompute after redrawing: sha256sum art.png
+# Pinned identity of art.png v1 (drawn by
+# news-image-20261205-poster-v1.py, 5 Dec 2026; 1024x1024, 137229 bytes).
+# Verified by two runs of main.py to two output directories, both
+# byte-identical to art.png. Recompute after redrawing: sha256sum art.png
 PINNED_SHA256 = "c573cd0363447ddbc86c9b69c70529d03234e5fad9d91e910817821a8df8ba8f"
 PINNED_BYTES = 137229
 
