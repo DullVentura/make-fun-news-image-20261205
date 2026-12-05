@@ -46,6 +46,9 @@ prints an ERROR and exits 1.
 - Same winning grid as news-image-20261204 v2 (provisional judge
   982.621): 12 illustrated stories in big panels (headlines ≥22px,
   decks ≥15px), a 6-item ALSO TODAY strip at 16px, no micro-index.
+- Pinned image: `art.png`, 1024×1024, 137.229 byte, SHA-256
+  `c573cd0363447ddbc86c9b69c70529d03234e5fad9d91e910817821a8df8ba8f`
+  (verified byte-identical across two runs of `main.py`).
   All 12 stories are events that happened, or were first reported,
   on 5 December 2026 — stories from earlier days (Kyiv Oasis mall
   3 Dec, Greenland vote 1–3 Dec, Tunisia boat 4 Dec, EU €1.8bn
