@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Validate art.png and copy it unchanged to the Make Fun output dir.
+"""Ship the v2 front page for make.fun bounty news-image-20261205.
 
-Every check runs before anything is written: the PNG signature, the
-CRC of each chunk, a closing IEND chunk, the IHDR geometry (1024x1024,
-8-bit, colour type 2), the exact byte size and the SHA-256 digest.
-A failed check prints ERROR to stderr and exits 1 without writing
-a file. On success the copy is read back, its SHA-256 confirmed,
-and OK is printed.
+The poster (art.png, drawn at build time by poster-v2.py with Pillow)
+is the entry. This script is the only thing that runs in the grading
+sandbox: it checks the PNG byte for byte against the pinned digest,
+then copies it to $MAKEFUN_OUTPUT_DIR/entry.png (or /output).
+
+Standard library only. No network, no clock, no randomness, no
+environment reads besides the output directory: two runs always write
+the same bytes. Anything unexpected aborts with a message on stderr
+and exit code 1, before anything is written to the output directory.
 """
 
 import hashlib
@@ -14,106 +17,87 @@ import os
 import struct
 import sys
 import zlib
-from pathlib import Path
 
-EXPECTED_SHA256 = (
-    "c573cd0363447ddbc86c9b69c70529d03234e5fad9d91e910817821a8df8ba8f"
-)
-EXPECTED_SIZE = 137229
-MAX_SIZE = 1048576
-EXPECTED_WIDTH = 1024
-EXPECTED_HEIGHT = 1024
-EXPECTED_BIT_DEPTH = 8
-EXPECTED_COLOUR_TYPE = 2
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Identity of the v2 poster, fixed at build time (6 Dec 2026, 1024x1024,
+# drawn by poster-v2.py: 12 illustrated stories + 6 in the ALSO TODAY
+# strip, led by Bitcoin below $42,000 and the Fort Hood firing squad).
+# Recompute with sha256sum art.png after any redraw, and update both
+# values together.
+EXPECTED_DIGEST = "5acdeb6dca277198de642b1223af45d28745e7f40724e5aa03767feee0d03c01"
+EXPECTED_SIZE = 136377
+
+LIMIT_BYTES = 1048576
+WANT_W, WANT_H = 1024, 1024
+WANT_DEPTH, WANT_TYPE = 8, 2  # 8-bit truecolour RGB
+MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def abort(message):
-    print(f"ERROR: {message}", file=sys.stderr)
+def die(msg):
+    print("FAIL: " + msg, file=sys.stderr)
     sys.exit(1)
 
 
-def check_png(data):
-    if len(data) > MAX_SIZE:
-        abort(f"file too large: {len(data)} bytes (max {MAX_SIZE})")
-    if len(data) != EXPECTED_SIZE:
-        abort(f"unexpected size: {len(data)} bytes (expected {EXPECTED_SIZE})")
-    if data[:8] != PNG_SIGNATURE:
-        abort("bad PNG signature")
-
-    pos = 8
-    first_chunk = True
-    closed = False
-    while pos < len(data):
-        if pos + 8 > len(data):
-            abort("truncated chunk header")
-        length = struct.unpack(">I", data[pos:pos + 4])[0]
-        chunk_type = data[pos + 4:pos + 8]
-        end = pos + 8 + length + 4
-        if end > len(data):
-            abort(f"truncated chunk {chunk_type!r}")
-        body = data[pos + 8:pos + 8 + length]
-        stored_crc = struct.unpack(">I", data[pos + 8 + length:end])[0]
-        actual_crc = zlib.crc32(chunk_type + body) & 0xFFFFFFFF
-        if actual_crc != stored_crc:
-            abort(f"CRC mismatch in chunk {chunk_type.decode('latin-1')}")
-
-        if first_chunk:
-            if chunk_type != b"IHDR":
-                abort("first chunk is not IHDR")
-            if length != 13:
-                abort("IHDR has wrong length")
-            width, height, depth, colour = struct.unpack(">IIBB", body[:10])
-            if (width, height, depth, colour) != (
-                EXPECTED_WIDTH,
-                EXPECTED_HEIGHT,
-                EXPECTED_BIT_DEPTH,
-                EXPECTED_COLOUR_TYPE,
-            ):
-                abort(
-                    f"bad IHDR: {width}x{height} depth {depth} "
-                    f"colour type {colour}"
-                )
-            first_chunk = False
-
-        if chunk_type == b"IEND":
-            if length != 0:
-                abort("IEND chunk is not empty")
-            if end != len(data):
-                abort("trailing bytes after IEND")
+def inspect_png(blob):
+    """Check signature, chunk CRCs, IEND, and IHDR; return the header."""
+    if blob[:8] != MAGIC:
+        die("art.png is not a PNG file")
+    pos, closed, header = 8, False, None
+    while pos + 8 <= len(blob):
+        size, kind = struct.unpack(">I4s", blob[pos:pos + 8])
+        end = pos + 8 + size
+        if end + 4 > len(blob):
+            die("chunk %r is cut off at offset %d" % (kind, pos))
+        body = blob[pos + 8:end]
+        want_crc, = struct.unpack(">I", blob[end:end + 4])
+        if zlib.crc32(kind + body) & 0xFFFFFFFF != want_crc:
+            die("chunk %r has a bad CRC at offset %d" % (kind, pos))
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body[:13])
+        pos = end + 4
+        if kind == b"IEND":
             closed = True
             break
-        pos = end
-
     if not closed:
-        abort("missing closing IEND chunk")
-
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != EXPECTED_SHA256:
-        abort(f"SHA-256 mismatch: {digest}")
+        die("PNG has no closing IEND chunk")
+    if header is None:
+        die("PNG has no IHDR chunk")
+    return header
 
 
 def main():
-    here = Path(__file__).resolve().parent
-    source = here / "art.png"
-    if not source.is_file():
-        abort("art.png not found next to main.py")
-
-    data = source.read_bytes()
-    check_png(data)
-
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / "entry.png"
-    target.write_bytes(data)
-
-    again = hashlib.sha256(target.read_bytes()).hexdigest()
-    if again != EXPECTED_SHA256:
-        abort("re-read of entry.png does not match expected SHA-256")
-
-    print("OK")
-    return 0
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = os.path.join(here, "art.png")
+    try:
+        with open(src, "rb") as fh:
+            blob = fh.read()
+    except OSError as exc:
+        die("cannot read art.png: %s" % exc)
+    if len(blob) > LIMIT_BYTES:
+        die("art.png is %d bytes, over the 1 MiB limit" % len(blob))
+    if len(blob) != EXPECTED_SIZE:
+        die("art.png is %d bytes, expected %d" % (len(blob), EXPECTED_SIZE))
+    if hashlib.sha256(blob).hexdigest() != EXPECTED_DIGEST:
+        die("art.png digest does not match the pinned digest")
+    width, height, depth, ctype, _, _, _ = inspect_png(blob)
+    if (width, height, depth, ctype) != (WANT_W, WANT_H, WANT_DEPTH, WANT_TYPE):
+        die("IHDR is %dx%d depth %d type %d, expected %dx%d depth %d "
+            "type %d" % (width, height, depth, ctype,
+                         WANT_W, WANT_H, WANT_DEPTH, WANT_TYPE))
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    out_path = os.path.join(out_dir, "entry.png")
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(out_path, "wb") as fh:
+            fh.write(blob)
+        with open(out_path, "rb") as fh:
+            written = fh.read()
+    except OSError as exc:
+        die("cannot write %s: %s" % (out_path, exc))
+    if hashlib.sha256(written).hexdigest() != EXPECTED_DIGEST:
+        die("written copy does not match the pinned digest")
+    print("OK: entry.png written (%d bytes, sha256 %s)"
+          % (len(written), EXPECTED_DIGEST[:12]))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
